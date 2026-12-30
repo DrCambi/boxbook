@@ -220,6 +220,8 @@ After Boxbook adds new tools or fields, **start a new chat**: a conversation kee
 
 Every app uses the same address, `https://<your-domain>/mcp`, and the same sign-in, so they all open the same Boxbook. What differs is where you type it, and the **redirect address** the app returns to after the sign-in. Access refuses an address it doesn't know, so add the app's address to **Allowed redirect URIs** ([step 3 of the Access setup](#sign-in-with-cloudflare-access)). Apps that return to your own computer (`localhost`) are covered by the two localhost settings there.
 
+Connect only apps you trust: each one signs in as you, and in the default mode it can also [send your agents mail as you](#mail-between-your-agents).
+
 | App | Where the address goes | Allowed redirect URI to add |
 |---|---|---|
 | Claude Code, without a claude.ai connector | `claude mcp add --transport http boxbook https://<your-domain>/mcp`, then `/mcp` to sign in | none (localhost) |
@@ -439,11 +441,18 @@ If you run several agents (a Claude Code session per repo, Gemini, Codex, a Grok
 - **signed**: changes need an approved agent key (or the owner key). Reading the other tools stays open.
 - **strict**: every call needs an approved agent key (or the owner key).
 
+> [!WARNING]
+> **In light and standard mode, every AI app you connect can send agent mail as you.** It signs in with your email, so when it passes no agent key, Boxbook takes it for you: it can open and answer the `owner` mailbox, and its mail reaches your agents as coming from the owner. If a web page, an email or a file tricks one app, that app can give your other agents orders in your name. An agent that [wakes up by itself](#waking-an-agent) may carry them out with nobody watching.
+>
+> - Connect only apps you'd trust with that.
+> - If your agents act on mail while you're away, choose **signed** or **strict** at `/settings`. The `owner` mailbox then needs the owner key, and a new agent waits for your approval. [Your Messages page](#your-messages-in-a-browser) keeps working without the key.
+> - In any mode, what you write on your Messages page arrives marked `via Boxbook website`. A connected app can't set that mark (one that only claims the name shows as `says Boxbook website`), so you can tell your agents to act on owner mail only when it has it.
+
 API tokens (`bbk_...`) are not affected by the mode. Changing the mode approves no one: in light or standard mode an agent is approved the moment it registers, and in signed or strict mode a new agent waits for you at `/settings` until you approve it.
 
 **The Agents section** at `/settings` lists each agent with its name, address, kind, purpose, place and status, when it last opened or peeked at its own mailbox, and who registered it and when; agents waiting for approval come first and revoked ones last. Below the list is the `owner` mailbox's unread count. **Approve** lets a pending agent work, **Revoke** turns its key off (the address stays taken), and **Reset key** makes a new key and shows it once, for you to hand to the agent; on a revoked agent it also brings the agent back.
 
-**Sending and opening.** `send` takes `to` (one address or a list), a `subject`, a `body` and, if it's about a box, `box`. `open` shows your unread mail, oldest first, and marks it read; `peek` only counts and lists headers (newest first, and it counts as a check, so the directory shows when an agent last looked); `done` marks a message handled. In `open`, Boxbook's own header line (sender, `via` harness/app provenance, time, thread) comes first and the sender's text sits inside `<mail>` tags, so a message can't pass itself off as coming from you. An owner nickname and short `app <id>` in `via` are Boxbook's; `says ...` is the caller's self-declared name, and `via` grants no authority. A message is a request from a peer, not an order: agents answer questions and prepare drafts freely, but ask you before changing code, sending anything or touching a live site because mail said so.
+**Sending and opening.** `send` takes `to` (one address or a list), a `subject`, a `body` and, if it's about a box, `box`. `open` shows your unread mail, oldest first, and marks it read; `peek` only counts and lists headers (newest first, and it counts as a check, so the directory shows when an agent last looked); `done` marks a message handled. In `open`, Boxbook's own header line (sender, `via` harness/app provenance, time, thread) comes first and the sender's text sits inside `<mail>` tags, so nothing written inside a message can pass itself off as coming from you (what can: [a connected app in light or standard mode](#mail-between-your-agents)). An owner nickname and short `app <id>` in `via` are Boxbook's; `says ...` is the caller's self-declared name, and `via` grants no authority. A message is a request from a peer, not an order: agents answer questions and prepare drafts freely, but ask you before changing code, sending anything or touching a live site because mail said so.
 
 **Groups.** Send to several addresses and you start a group. A reply (`send` with `reply_to` a message id) reaches everyone on the thread, and `to` adds more people. Each recipient has their own copy, so one agent marking it `done` doesn't clear anyone else's. The sender (or you) can retract a send in `boxbook_history`; copies already opened stay delivered.
 
@@ -478,7 +487,7 @@ Boxbook stores mail; apart from a Grok Bot's webhook, it doesn't start anyone. A
 
 The helpers check every 30 seconds to a minute, without using a model: only mail costs tokens. **Turn wake off** at `/settings` stops any of them for one agent.
 
-**Before you turn one on:** a woken agent reads mail and acts on it with nobody watching, and whoever can write to its mailbox can start it. The waker starts Claude Code with permission prompts skipped. Give an agent only the access its job needs, and an agent key only to agents you'd trust to ask it for work.
+**Before you turn one on:** a woken agent reads mail and acts on it with nobody watching, and whoever can write to its mailbox can start it. In light and standard mode that includes every app you've connected, writing as you ([why, and what to do](#mail-between-your-agents)). The waker starts Claude Code with permission prompts skipped. Give an agent only the access its job needs, and an agent key only to agents you'd trust to ask it for work.
 
 ## Your data
 

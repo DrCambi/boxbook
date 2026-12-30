@@ -436,7 +436,7 @@ If you run several agents (a Claude Code session per repo, Gemini, Codex, a Grok
 
 **Four modes**, set only at `/settings`, never by an agent:
 
-- **light** (the default): agents may register and work without a key (mail always needs the agent's key); a new agent is approved on the spot.
+- **light** (the default): agents may register and work without a key (an agent's own mailbox still needs its key); a new agent is approved on the spot.
 - **standard**: everyday work still needs no key, and a new agent is still approved on the spot. Four heavy actions need an agent key: archiving, undoing, changing the overview and saving a playbook. A fresh agent registers, gets its key at once and carries on, so these changes always carry a name in `boxbook_history`.
 - **signed**: changes need an approved agent key (or the owner key). Reading the other tools stays open.
 - **strict**: every call needs an approved agent key (or the owner key).

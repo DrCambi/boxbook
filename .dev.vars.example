@@ -1,0 +1,10 @@
+# Copy to .dev.vars for `wrangler dev`. Production values go in `wrangler secret put`.
+# wrangler.jsonc points at production; keep local dev on localhost.
+PUBLIC_URL="http://localhost"
+# No Cloudflare Access on localhost: you're signed in as dev@localhost.
+ACCESS_TEAM_DOMAIN=""
+ACCESS_AUD=""
+# /messages and /settings need a key, and it encrypts notification settings. Add one of your own with:
+#   npm run -s admin -- secret keygen | head -1 >> .dev.vars
+# Per-workspace Telegram and Resend settings are set with npm run admin -- secret set <workspace> <name>.
+# SECRETS_KEY=""

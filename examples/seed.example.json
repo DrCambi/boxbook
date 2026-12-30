@@ -1,0 +1,25 @@
+{
+  "overview": "# Alex's Boxbook\n\nI run a small real estate brokerage and a landscaping company.\n\n## How I work\n- Keep messages short.\n- Drafts: casual and warm.\n- Never send anything without my OK.",
+  "businesses": [
+    { "slug": "acme-realty", "name": "Acme Realty", "summary": "Residential brokerage" },
+    { "slug": "green-yard", "name": "Green Yard Co", "summary": "Landscaping" }
+  ],
+  "contacts": [
+    { "name": "Dana Rivera", "role": "customer", "business": "acme-realty", "email": "dana@example.com", "summary": "Seller at 27 Linden Ave" },
+    { "name": "Sam Ortiz", "role": "vendor", "company": "Ortiz Law", "summary": "Closing attorney" }
+  ],
+  "boxes": [
+    {
+      "title": "27 Linden Ave listing",
+      "business": "acme-realty",
+      "kind": "listing",
+      "status": "active",
+      "priority": "high",
+      "next_step": "Photos Thursday",
+      "contacts": [
+        { "contact": "dana-rivera", "relation": "seller" },
+        { "contact": "sam-ortiz", "relation": "attorney" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "_comment": "An invented example (no real data): a brokerage, a listing, three leads and the playbook that drafts buyer emails when a listing goes active. Load it with: npx tsx scripts/seed.ts examples/playbook.example.json --workspace <slug>. Then set the listing's status to active and a 'Run playbook' task appears.",
+  "businesses": [{ "slug": "harbor-point-realty", "name": "Harbor Point Realty", "summary": "Residential brokerage" }],
+  "contacts": [
+    { "name": "Jordan Reyes", "role": "lead", "business": "harbor-point-realty", "tags": ["buyer"], "email": "jordan.reyes@example.com", "phone_cell": "555-010-7101", "summary": "Looking for a 3-bed near the harbor, under $500k" },
+    { "name": "Casey Park", "role": "lead", "business": "harbor-point-realty", "tags": ["buyer"], "email": "casey.park@example.com", "summary": "First-time buyer, pre-approved" },
+    { "name": "Morgan Lee", "role": "lead", "business": "harbor-point-realty", "tags": ["seller"], "email": "morgan.lee@example.com", "summary": "Thinking about selling next spring" }
+  ],
+  "boxes": [
+    {
+      "title": "17 Juniper Way",
+      "business": "harbor-point-realty",
+      "kind": "listing",
+      "status": "lead",
+      "summary": "3 bed, 2 bath cape, half a mile from the harbor, new roof",
+      "address": "17 Juniper Way, Harbor Point",
+      "price": 465000,
+      "price_label": "list"
+    }
+  ],
+  "playbooks": [
+    {
+      "title": "New listing buyer outreach",
+      "slug": "new-listing-buyer-outreach",
+      "business": "harbor-point-realty",
+      "when": "A listing box goes active",
+      "steps": "1. Open the box and read its brief and numbers.\n2. Open this playbook (boxbook_playbook, action get) for the audience list, and show it to the owner. Wait for their OK; they may drop or add people.\n3. For each approved buyer, draft one email from the template, filled in for that buyer. Drafts only: never send. Leave out anything the template doesn't say.\n4. Log on the box what you drafted and for whom, with the date, and mark the \"Run playbook\" task done.",
+      "audience": { "role": "lead", "business": "harbor-point-realty", "tags": ["buyer"] },
+      "template": "Hi {contact.first_name},\n\nA new listing just came on that might fit what you're looking for: {box.title}, listed at {box.price}. {box.summary}.\n\nWant to see it this week?",
+      "triggers": [{ "on": "status", "to": "active", "kind": "listing" }]
+    }
+  ]
+}

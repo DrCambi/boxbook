@@ -1,0 +1,74 @@
+// Copy to wrangler.jsonc (gitignored) and fill in your own values:
+//   cp wrangler.example.jsonc wrangler.jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "boxbook",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  // nodejs_compat: MCP SDK shims.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // Served only at your custom domain, behind Cloudflare Access. workers.dev and preview URLs are
+  // off, so there is no way around it.
+  "routes": [{ "pattern": "boxbook.example.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // wrangler dev would otherwise present requests as the route host, and without Access only
+  // localhost works.
+  "dev": { "host": "localhost", "upstream_protocol": "http" },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "boxbook",
+      // From `npx wrangler d1 create boxbook`.
+      "database_id": "REPLACE_WITH_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Reminder sweep and morning digest. Cron is UTC, never retries, and never alerts on
+  // failure, so the sweep is idempotent and catches up on anything it missed.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "vars": {
+    // Canonical public origin, no trailing slash. Everyone's MCP address is PUBLIC_URL/mcp.
+    // .dev.vars overrides this to http://localhost for `wrangler dev`.
+    "PUBLIC_URL": "https://boxbook.example.com",
+    // Workspaces /settings refuses to delete (comma-separated), unless FORCE_DELETE_PROTECTED is "true".
+    "PROTECTED_WORKSPACES": "",
+    "FORCE_DELETE_PROTECTED": "false",
+    // Per-workspace caps, a generous backstop against runaway agents: rows a workspace may hold
+    // (archived included) and MCP requests per minute.
+    "MAX_BOXES": "20000",
+    "MAX_CONTACTS": "100000",
+    "MAX_NOTES": "500000",
+    "MAX_PLAYBOOKS": "500",
+    "MAX_AGENTS": "100",
+    "MAX_MAIL": "50000",
+    "MAX_REQUESTS_PER_MINUTE": "600",
+    // "Gone quiet" nudges: days without a logged contact before a contact shows up, by role.
+    // A role that's missing or 0 is never nudged. Per contact: boxbook_save_contact followup_days.
+    "FOLLOWUP_DEFAULTS": "{\"customer\":10,\"lead\":10,\"partner\":21,\"vendor\":0,\"coworker\":0}",
+    // Names for clients in boxbook_history, keyed by OAuth client id, API token label or MCP
+    // client name, e.g. {"<oauth client id>":"scheduled email check"}. Unlisted clients use their own title.
+    "ACTOR_LABELS": "{}",
+    // The source code /settings links to (AGPL section 13). If you run a changed copy for other
+    // people, point this at your copy.
+    "SOURCE_URL": "https://github.com/DrCambi/boxbook",
+    // The Cloudflare Access app in front of the whole hostname: Managed OAuth ON (it signs MCP clients
+    // in), an Allow policy listing who may sign in (each allowed email gets a Boxbook), and a Service
+    // Auth policy for headless callers. Team domain: "<team>.cloudflareaccess.com". AUD: the app's
+    // Application Audience tag. Blank = localhost only (wrangler dev signs in as dev@localhost).
+    // For `npm run mailman -- login`, the app's Managed OAuth settings need the allowed redirect URI
+    // "<PUBLIC_URL>/mailman-login/*". Its grant session duration (how long before signing in again)
+    // is app-wide: it covers chat connectors as well as mailman sign-ins.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  }
+
+  // Secrets (set with `wrangler secret put`, never committed):
+  //   SECRETS_KEY - encrypts each workspace's notification settings (npm run admin -- secret keygen).
+  //   Reminder settings (Telegram, Resend, Discord, Twilio) are per workspace: npm run admin -- secret set <workspace> <name>.
+}

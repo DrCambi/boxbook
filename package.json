@@ -1,0 +1,41 @@
+{
+  "name": "boxbook",
+  "version": "0.1.0",
+  "description": "One memory and one mailbox for every AI agent you use: contacts, projects, tasks and agent mail over MCP, on your own Cloudflare account.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "typecheck": "tsc -p .",
+    "test": "tsx --test test/*.test.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "mailman": "tsx scripts/mailman.ts",
+    "mailman:codex": "tsx scripts/mailman-codex.ts",
+    "mailman:antigravity": "node scripts/mailman-antigravity.mjs",
+    "mailman:tmux": "tsx scripts/mailman-tmux.ts",
+    "mailman:cursor": "tsx scripts/mailman-tmux.ts --run",
+    "waker": "tsx scripts/waker.ts",
+    "export": "tsx scripts/export-markdown.ts",
+    "export:remote": "tsx scripts/export-markdown.ts --remote",
+    "seed": "tsx scripts/seed.ts",
+    "admin": "tsx scripts/admin.ts"
+  },
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260930.2",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "^26.6.3",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.145.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

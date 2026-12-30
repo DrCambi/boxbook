@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env*
+export/
+# A database backup (npx wrangler d1 export ... --output backup.sql) holds everything.
+/*.sql
+# Your real data never goes in the repo.
+private/
+*.local.*
+
+# Personal notes for Claude Code: stays local, never on GitHub.
+CLAUDE.md
+
+# Your own deployment config (domain, database id, Access settings). Template: wrangler.example.jsonc
+wrangler.jsonc

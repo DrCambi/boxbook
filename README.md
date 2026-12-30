@@ -562,3 +562,5 @@ Self-hosting would mean three pieces: running the Worker on [workerd](https://gi
 You can run, change and share Boxbook freely. If you run a modified version that other people use over a network, you must offer those people its source code (AGPL section 13). The settings page has a "source code" link for this: push your changes somewhere public and set `SOURCE_URL` to it.
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+Thanks to [darienb912](https://github.com/darienb912) for the Discord and text message reminders.

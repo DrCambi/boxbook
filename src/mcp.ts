@@ -80,7 +80,7 @@ export async function serveMcp(request: Request, env: Env, caller: Caller, exec?
   if (signals?.oauthClientId) store.who.app = appId(signals.oauthClientId);
   if (caller.agent) store.who.agent = caller.agent.slug;
   // Tools get the workspace's Store, never the database binding or keys.
-  const ctx: ToolContext = { env: toolEnv, workspace, user, client, transport, now, store, agent, agentKeyHash: caller.agentKeyHash, bearerAgent: !!caller.agent, mailSent: mailSentOf(env, workspace.slug, exec), registerOnly: caller.registerOnly,
+  const ctx: ToolContext = { env: toolEnv, workspace, user, client, transport, now, store, agent, agentKeyHash: agent && caller.agentKeyHash, bearerAgent: !!caller.agent, mailSent: mailSentOf(env, workspace.slug, exec), registerOnly: caller.registerOnly,
     webhookSetup: key ? (a, url, locked) => setupWebhook(store, key, env.PUBLIC_URL, a, url, locked) : undefined };
   // A fresh server per request (stateless, per MCP SDK v2); the body was already parsed above.
   return createMcpHandler(() => buildServer(ctx)).fetch(request, { parsedBody: body });

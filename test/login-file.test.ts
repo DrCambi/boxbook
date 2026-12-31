@@ -1,7 +1,7 @@
 /** The sign-in file: who may refresh it, when, and what an answer means. Fake fetch, a temp config folder. Run: npm test */
 import { afterEach, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SignInEnded, accessToken, loginPath, readLogin, revokeLogin, saveLogin, writePrivate } from "../scripts/login-file";
@@ -47,6 +47,12 @@ describe("the sign-in file", () => {
     put(900);
     assert.equal(statSync(loginPath("acme-website")).mode & 0o777, 0o600);
     assert.equal(readLogin("acme-website")?.expires_at, "2026-12-10T12:15:00.000Z");
+  });
+  test("a save that fails leaves no second copy of the secret behind", () => {
+    const folder = join(process.env.BOXBOOK_CONFIG_DIR!, "taken");
+    mkdirSync(join(folder, "agent.env"), { recursive: true }); // a folder where the file should go: the rename fails
+    assert.throws(() => writePrivate(join(folder, "agent.env"), "secret"));
+    assert.deepEqual(readdirSync(folder), ["agent.env"]);
   });
   test("a token with time left is used as it is", async () => {
     put(900);

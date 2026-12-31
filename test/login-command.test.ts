@@ -455,7 +455,14 @@ describe("rotate", () => {
     assert.notEqual(saved(path), old);
     assert.deepEqual(await box.poll(), { unread: 0, headers: [] });
     assert.equal(mailbox("acme-website").binding, box.binding, "a pin made before the rotation still fits");
+    assert.equal(await rotate(["--slug", "acme-website", "--runner", "codex"]), 0, output());
+    assert.equal(mailbox("acme-website").binding, box.binding, "and after a second one");
+    assert.deepEqual(await box.poll(), { unread: 0, headers: [] });
     noSecrets();
+    // A key that came any other way may be another workspace's agent: same address, Boxbook and folder.
+    writeFileSync(path, readFileSync(path, "utf8").replace(saved(path), "bba_from_another_workspace"));
+    assert.notEqual(mailbox("acme-website").binding, box.binding);
+    await assert.rejects(box.poll(), /binding changed/);
   });
 
   test("without --slug it is the file the mailman itself would read", async () => {
@@ -480,6 +487,81 @@ describe("rotate", () => {
     assert.match(output(), /\/settings/);
     assert.equal(readFileSync(envFile(), "utf8"), before);
     noSecrets();
+  });
+
+  /** Holds Boxbook's answer to the first call that contains `what`, after the Worker has carried it out. */
+  const hold = (what: string) => {
+    let arrived!: () => void, release!: () => void;
+    const reached = new Promise<void>((ok) => (arrived = ok));
+    const gate = new Promise<void>((ok) => (release = ok));
+    access.s.mcp = async (req) => {
+      const body = await req.clone().text();
+      const res = await worker.fetch(req, t.env);
+      if (body.includes(what)) {
+        arrived();
+        await gate;
+      }
+      return res;
+    };
+    return { reached, release };
+  };
+
+  test("a login running at the same moment never puts the old key back", async () => {
+    await setUp();
+    const old = saved();
+    const { reached, release } = hold('"action":"me"');
+    const login = run(["--dir", folder, "--slug", "acme-website"]);
+    await reached;
+    const rotated = rotate(["--slug", "acme-website"]);
+    await Promise.race([rotated, new Promise((ok) => setTimeout(ok, 1000))]);
+    release();
+    assert.deepEqual(await Promise.all([login, rotated]), [0, 0], output());
+    assert.notEqual(saved(), old);
+    assert.match(await me(saved()), /\[acme-website\]/);
+  });
+
+  test("an env file that changes while they wait for Boxbook (a lock that went stale) is not overwritten", async () => {
+    await setUp();
+    let held = hold('"action":"me"');
+    const login = run(["--dir", folder, "--slug", "acme-website"]);
+    await held.reached;
+    const edited = readFileSync(envFile(), "utf8").replace(saved(), "bba_put_there_by_someone_else");
+    const good = readFileSync(envFile(), "utf8");
+    writeFileSync(envFile(), edited);
+    held.release();
+    assert.equal(await login, 1, output());
+    assert.equal(readFileSync(envFile(), "utf8"), edited);
+
+    writeFileSync(envFile(), good);
+    held = hold('"action":"rotate"');
+    let rotated = rotate(["--slug", "acme-website"]);
+    await held.reached;
+    writeFileSync(envFile(), `${good}MAILMAN_WAKE=off\n`); // another line: kept
+    held.release();
+    assert.equal(await rotated, 0, output());
+    assert.match(readFileSync(envFile(), "utf8"), /MAILMAN_WAKE=off/);
+    assert.match(await me(saved()), /\[acme-website\]/);
+
+    held = hold('"action":"rotate"');
+    rotated = rotate(["--slug", "acme-website"]);
+    await held.reached;
+    writeFileSync(envFile(), edited); // another key: not ours to replace
+    held.release();
+    lines = [];
+    assert.equal(await rotated, 1);
+    assert.match(output(), /couldn't be saved.*Reset key/);
+    assert.equal(readFileSync(envFile(), "utf8"), edited);
+    noSecrets();
+  });
+
+  test("an empty --slug or --runner never falls through to the default file", async () => {
+    await setUp();
+    const before = readFileSync(envFile(), "utf8");
+    for (const argv of [["--slug", ""], ["--slug="], ["--runner", ""], ["--slug", "acme-website", "--runner="]]) {
+      assert.equal(await rotate(argv, { MAILMAN_ENV_FILE: envFile() }), 1, argv.join(" "));
+    }
+    assert.equal(readFileSync(envFile(), "utf8"), before);
+    assert.match(await me(saved()), /\[acme-website\]/);
   });
 
   test("a missing file, a file without a key and an unknown option change nothing", async () => {

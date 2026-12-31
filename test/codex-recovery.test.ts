@@ -131,20 +131,24 @@ test("mailman CLI survives a missing package, recovers via discovery and stays i
   const run = () => promisify(execFile)(process.execPath, [
     "--import", "tsx", "scripts/mailman-codex.ts", "queue", slug, target, "--once",
   ], { env: { PATH: dir + ":/usr/bin:/bin", BOXBOOK_CONFIG_DIR: dir, NO_PROXY: "127.0.0.1" }, timeout: 15000 });
-  // The pin above is from before keys could be replaced: bound to the key. Starting binds it to the mailbox instead.
-  const rebound = createHash("sha256").update(JSON.stringify([slug, url, dir])).digest("hex");
+  const before = readFileSync(state, "utf8");
   await assert.rejects(run(), /Codex CLI unavailable/);
-  assert.deepEqual(JSON.parse(readFileSync(state, "utf8")), { binding: rebound, thread: target, seen: [] }, "no intent during package discovery");
+  assert.equal(readFileSync(state, "utf8"), before, "no intent during package discovery");
   script("new.exe", 'echo accepted >> "$BOXBOOK_CONFIG_DIR/calls"');
   assert.match((await run()).stdout, /queued/);
-  // The agent's key is replaced while the watcher is stopped: the pin still fits.
-  writeFileSync(join(dir, "codex-example-dev.env"), `BOXBOOK_URL=${url}\nBOXBOOK_AGENT_KEY=bba_newer\nBOXBOOK_AGENT_DIR=${dir}\n`);
+  // `mailman rotate` replaced the key while the watcher was stopped, and noted the binding from before: the pin still fits.
+  const envText = (k: string, note = "") => `BOXBOOK_URL=${url}\nBOXBOOK_AGENT_KEY=${k}\nBOXBOOK_AGENT_DIR=${dir}\n${note}`;
+  const bound = (k: string) => createHash("sha256").update(JSON.stringify([slug, url, k, dir])).digest("hex");
+  const note = `CODEX_BINDING=${bound("bba_newer")}:${binding}\n`;
+  writeFileSync(join(dir, "codex-example-dev.env"), envText("bba_newer", note));
   assert.match((await run()).stdout, /idle/);
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "accepted\n");
-  // Another project folder is another mailbox: no matching pin.
-  writeFileSync(join(dir, "codex-example-dev.env"), `BOXBOOK_URL=${url}\nBOXBOOK_AGENT_KEY=bba_newer\nBOXBOOK_AGENT_DIR=${dir}/other\n`);
-  await assert.rejects(run(), /No matching pin/);
   assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe\nprobe\n");
+  // Any other new key may be another workspace's agent with the same address and folder: no matching pin, note or not.
+  for (const text of [envText("bba_other"), envText("bba_other", note)]) {
+    writeFileSync(join(dir, "codex-example-dev.env"), text);
+    await assert.rejects(run(), /No matching pin/);
+  }
   const health = loadHealth(join(dir, "codex-example-dev.health.json"));
   assert.equal(health.status, "idle");
   assert.ok(health.checked);

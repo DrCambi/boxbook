@@ -28,8 +28,13 @@ export const loginPath = (slug: string): string => join(configDir(), `mailman-${
 /** Mode 600, written to a temp file beside it and renamed, so a reader never sees half a file. */
 export function writePrivate(path: string, text: string): void {
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, text, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true }); // it may hold a working key
+    throw err;
+  }
 }
 
 export function readLogin(slug: string): Login | null {
@@ -70,7 +75,10 @@ export const form = (o: Record<string, string>) => ({ method: "POST", headers: {
 const LOCK_STALE_MS = 30_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Run `fn` holding the sign-in file's lock. Also taken by a new sign-in and by logout, so a refresh in flight can't undo them. */
+/**
+ * Run `fn` holding a file's lock: the sign-in file's (also taken by a new sign-in and by logout, so a refresh in flight
+ * can't undo them), or an agent's env file's (login and rotate). A lock older than LOCK_STALE_MS can be taken over.
+ */
 export async function withLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${path}.lock`;
   const mine = `${process.pid}.${Buffer.from(randomBytes(8)).toString("hex")}`;
@@ -95,7 +103,7 @@ export async function withLock<T>(path: string, fn: () => Promise<T>): Promise<T
       // Its holder died. Remove it only if it is still the lock we judged stale (another waiter may have just taken over).
       if (age > LOCK_STALE_MS) {
         if (holder() === seen) rmSync(lock, { force: true });
-      } else if (waited > LOCK_STALE_MS + 5000) throw new Error("couldn't refresh the Boxbook sign-in: another process holds it. Will try again.");
+      } else if (waited > LOCK_STALE_MS + 5000) throw new Error(`${path} is in use by another process. Try again in a minute.`);
       else await sleep(100);
     }
   }

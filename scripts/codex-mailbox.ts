@@ -11,6 +11,17 @@ import { parseCard } from "../src/waker";
 import { envPath } from "./login-file";
 import { mailCall, type MailEnv } from "./mail-client";
 
+/**
+ * What a pin is bound to: address, Boxbook, key and folder. The key belongs in it: the first and the last can be the
+ * same for another workspace's agent. The one new key a pin survives is `mailman rotate`'s, which notes beside it
+ * `CODEX_BINDING=<the binding with the new key>:<the one from before>`. Any other change to the four makes that stale.
+ */
+export function codexBinding(slug: string, file: Record<string, string>): string {
+  const now = createHash("sha256").update(JSON.stringify([slug, file.BOXBOOK_URL, file.BOXBOOK_AGENT_KEY, file.BOXBOOK_AGENT_DIR])).digest("hex");
+  const [noted, before] = (file.CODEX_BINDING ?? "").split(":");
+  return noted === now && before ? before : now;
+}
+
 export function mailbox(slug: string, call = mailCall) {
   if (!validSlug(slug)) throw new Error("Invalid mailbox");
   function config() {
@@ -18,14 +29,9 @@ export function mailbox(slug: string, call = mailCall) {
     const { BOXBOOK_URL, BOXBOOK_AGENT_KEY, BOXBOOK_AGENT_DIR } = file;
     if (!BOXBOOK_URL || !BOXBOOK_AGENT_KEY || !BOXBOOK_AGENT_DIR) throw new Error("Run login --runner codex first");
     const env: MailEnv = { BOXBOOK_URL, BOXBOOK_AGENT_KEY, slug };
-    const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-    // Not the key: an agent can replace it (`mailman rotate`), and `check` asks Boxbook whose key it is.
-    const binding = hash(slug, BOXBOOK_URL, BOXBOOK_AGENT_DIR);
-    // Pins made before keys could be replaced have the key in their binding; they stay good until it changes.
-    const keyed = hash(slug, BOXBOOK_URL, BOXBOOK_AGENT_KEY, BOXBOOK_AGENT_DIR);
-    return { env, binding, keyed, folder: BOXBOOK_AGENT_DIR, file };
+    return { env, binding: codexBinding(slug, file), folder: BOXBOOK_AGENT_DIR, file };
   }
-  const { binding, keyed, folder } = config();
+  const { binding, folder } = config();
   async function check() {
     const c = config();
     if (binding !== c.binding) throw new Error("Mailbox binding changed");
@@ -35,8 +41,6 @@ export function mailbox(slug: string, call = mailCall) {
   }
   return {
     binding, folder,
-    /** Is a saved pin's binding this mailbox's? */
-    fits: (saved: string) => saved === binding || saved === keyed,
     async poll() {
       const { env, card, file } = await check();
       if (!enabled(slug, card, file) || !enabled(slug, card, process.env)) return null;

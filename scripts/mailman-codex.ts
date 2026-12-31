@@ -62,7 +62,7 @@ async function main([command, slug, ...flags]: string[]) {
     return 1;
   }
   if (install) {
-    if (!existsSync(path) || !mailbox(slug).fits(state.parse(JSON.parse(readFileSync(path, "utf8"))).binding)) {
+    if (!existsSync(path) || state.parse(JSON.parse(readFileSync(path, "utf8"))).binding !== mailbox(slug).binding) {
       console.error("Pin this mailbox before installing the service.");
       return 1;
     }
@@ -122,12 +122,11 @@ async function main([command, slug, ...flags]: string[]) {
       }
       return 0;
     }
-    if ((!saved && !dry) || (saved && !box.fits(saved.binding))) {
+    if ((!saved && !dry) || (saved && saved.binding !== box.binding)) {
       console.error("No matching pin. Check the mailbox and project before pinning.");
       return 1;
     }
-    if (saved && saved.binding !== box.binding && !dry) save({ ...saved, binding: box.binding }); // bound to the key until now
-    const pin: Pin = { thread: "", seen: [], ...saved, binding: box.binding };
+    const pin: Pin = saved ?? { binding: box.binding, thread: "", seen: [] };
     const health = loadHealth(healthPath);
     const poll = async () => {
       const result = await box.poll();

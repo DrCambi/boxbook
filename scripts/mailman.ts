@@ -30,6 +30,12 @@ if (process.argv[2] === "login") {
   process.exit(await runLogin(process.argv.slice(3), { env: process.env, out: (line) => console.log(line) }));
 }
 
+// `npm run mailman -- rotate ...` replaces a leaked agent key without showing the new one, and exits.
+if (process.argv[2] === "rotate") {
+  const { runRotate } = await import("./mailman-login");
+  process.exit(await runRotate(process.argv.slice(3), { env: process.env, out: (line) => console.log(line) }));
+}
+
 // The env file (named or default; a named one must exist), then the process environment on top.
 const file = envFilePath(process.env, homedir());
 if (process.env.MAILMAN_ENV_FILE && !existsSync(file)) {
@@ -61,7 +67,11 @@ let lastMode: WakeRunner | undefined;
 let cachedCard: { wake?: WakeRunner; at: number } | undefined;
 
 const slug = slugOfEnvFile(file) ?? undefined;
-const callEnv = () => ({ ...readEnv(), BOXBOOK_URL, BOXBOOK_AGENT_KEY: key, slug });
+/** The file as it is now, so a key replaced while this runs (`mailman rotate`) is used from the next call on. */
+const callEnv = () => {
+  const cur = readEnv();
+  return { ...cur, BOXBOOK_URL, BOXBOOK_AGENT_KEY: cur.BOXBOOK_AGENT_KEY || key, slug };
+};
 let endedSaid = false;
 /** The sign-in file's mtime when the sign-in was seen to have ended (0 = no file); polling waits for it to change. */
 let endedMtime: number | undefined;

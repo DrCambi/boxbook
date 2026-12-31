@@ -18,10 +18,14 @@ export function mailbox(slug: string, call = mailCall) {
     const { BOXBOOK_URL, BOXBOOK_AGENT_KEY, BOXBOOK_AGENT_DIR } = file;
     if (!BOXBOOK_URL || !BOXBOOK_AGENT_KEY || !BOXBOOK_AGENT_DIR) throw new Error("Run login --runner codex first");
     const env: MailEnv = { BOXBOOK_URL, BOXBOOK_AGENT_KEY, slug };
-    const binding = createHash("sha256").update(JSON.stringify([slug, BOXBOOK_URL, BOXBOOK_AGENT_KEY, BOXBOOK_AGENT_DIR])).digest("hex");
-    return { env, binding, folder: BOXBOOK_AGENT_DIR, file };
+    const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+    // Not the key: an agent can replace it (`mailman rotate`), and `check` asks Boxbook whose key it is.
+    const binding = hash(slug, BOXBOOK_URL, BOXBOOK_AGENT_DIR);
+    // Pins made before keys could be replaced have the key in their binding; they stay good until it changes.
+    const keyed = hash(slug, BOXBOOK_URL, BOXBOOK_AGENT_KEY, BOXBOOK_AGENT_DIR);
+    return { env, binding, keyed, folder: BOXBOOK_AGENT_DIR, file };
   }
-  const { binding, folder } = config();
+  const { binding, keyed, folder } = config();
   async function check() {
     const c = config();
     if (binding !== c.binding) throw new Error("Mailbox binding changed");
@@ -31,6 +35,8 @@ export function mailbox(slug: string, call = mailCall) {
   }
   return {
     binding, folder,
+    /** Is a saved pin's binding this mailbox's? */
+    fits: (saved: string) => saved === binding || saved === keyed,
     async poll() {
       const { env, card, file } = await check();
       if (!enabled(slug, card, file) || !enabled(slug, card, process.env)) return null;

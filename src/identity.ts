@@ -24,6 +24,7 @@ export interface Caller {
   user: string; // the member's email, token:<label>, or agent:<slug>
   /** Set when the caller holds an agent key (bba_...): it may only use mail (the gate in src/tools/gate.ts decides). */
   agent?: { slug: string; mailOnly: true };
+  agentKeyHash?: string; // the hash of the key that proved `agent`
   /** Set for a mailman sign-in that sent no agent key: it may only register this address. */
   registerOnly?: string;
   signals: Omit<ClientSignals, "clientName" | "clientTitle">;
@@ -57,10 +58,11 @@ export async function identify(request: Request, env: Env): Promise<Caller | Res
   }
   const agentKey = request.headers.get("authorization")?.match(/^Bearer\s+(bba_\S+)$/i)?.[1];
   if (agentKey) {
-    const a = await agentByKey(env.DB, await hashToken(agentKey));
+    const agentKeyHash = await hashToken(agentKey);
+    const a = await agentByKey(env.DB, agentKeyHash);
     const workspace = a && (await getWorkspace(env.DB, a.workspace));
     if (!a || !workspace) return deny(401, "invalid_token", "Unknown, revoked or expired agent key.");
-    return { workspace, user: `agent:${a.slug}`, agent: { slug: a.slug, mailOnly: true }, signals: { tokenLabel: a.slug } };
+    return { workspace, user: `agent:${a.slug}`, agent: { slug: a.slug, mailOnly: true }, agentKeyHash, signals: { tokenLabel: a.slug } };
   }
   if (who.actor.startsWith("service:")) return deny(403, "forbidden", "Send a workspace API token (Authorization: Bearer bbk_...) with the service token.");
 
@@ -77,9 +79,10 @@ async function mailmanCaller(request: Request, env: Env, who: { actor: string; c
   const { workspace, email } = member;
   const key = request.headers.get("x-boxbook-agent-key")?.trim();
   if (!key) return { workspace, user: email, registerOnly: slug, signals: { ...accessSignals(who.claims), mailman: true } };
-  const a = await agentByKey(env.DB, await hashToken(key));
+  const agentKeyHash = await hashToken(key);
+  const a = await agentByKey(env.DB, agentKeyHash);
   if (!a || a.workspace !== workspace.slug || a.slug !== slug) return deny(403, "forbidden", "That agent key doesn't belong to this sign-in.");
-  return { workspace, user: `agent:${a.slug}`, agent: { slug: a.slug, mailOnly: true }, signals: { ...accessSignals(who.claims), mailman: true, tokenLabel: a.slug } };
+  return { workspace, user: `agent:${a.slug}`, agent: { slug: a.slug, mailOnly: true }, agentKeyHash, signals: { ...accessSignals(who.claims), mailman: true, tokenLabel: a.slug } };
 }
 
 /** Anyone the Access policy lets in gets a Boxbook: a new email gets its own workspace on its first request. */

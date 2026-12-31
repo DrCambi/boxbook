@@ -182,6 +182,7 @@ async function opsFor(ctx: ToolContext, e: EventRow, data: Payload, now: string)
     if (!a) throw new UserError(`The ${subject} no longer exists.`);
     // An expired agent's address can go to a new holder on the same row: an earlier event is about the one before.
     if (a.created_at > e.at) throw new UserError(`#${e.id} can't be undone: [${a.slug}] was registered again since, by a new agent. Change it at ${ctx.env.PUBLIC_URL}/settings.`);
+    if (data.key === "rotated") throw new UserError(`#${e.id}: a replaced key can't be put back. Reset key at ${ctx.env.PUBLIC_URL}/settings makes a new one.`);
     if (agentExpired(a, now)) throw new UserError(`#${e.id} can't be undone: [${a.slug}] has expired. Reset key at ${ctx.env.PUBLIC_URL}/settings brings it back.`);
     // Undoing a registration, on a new address or a freed one, revokes the agent.
     if (e.action === "create" || data.reregistered) {
@@ -401,6 +402,7 @@ function describe(e: EventRow, d: Payload, names: Names, tz: string): string {
     const links = [...(d.links?.attached ?? []).map((l) => `+${linkText(l, names)}`), ...(d.links?.detached ?? []).map((l) => `-${linkText(l, names)}`)].join(", ");
     return [diff, links, typeof d.source === "string" && `source: ${d.source}`].filter(Boolean).join(" · ");
   }
+  if (e.entity === "agent" && d.key === "rotated") return ["new key", typeof d.source === "string" && `source: ${d.source}`].filter(Boolean).join(" · ");
   if (e.entity === "mail" && e.action === "update" && d.done) return ["marked done", typeof d.source === "string" && `source: ${d.source}`].filter(Boolean).join(" · ");
   if (e.action === "update" && d.after && typeof d.after === "object") {
     return `changed ${Object.keys(d.after).filter((k) => !["task", "box", "contact", "idempotency_key"].includes(k)).join(", ")}`;

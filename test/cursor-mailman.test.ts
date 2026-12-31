@@ -4,12 +4,13 @@
  */
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { toolCall } from "../scripts/mail-client";
@@ -176,6 +177,26 @@ describe("cursor mailman: against a local Boxbook", () => {
       const id = /msg_[a-f0-9]+/.exec(opened.text)![0];
       assert.ok(!(await mail({ action: "done", message: id, result: "All set." })).isError);
       assert.match(await call(sender, { action: "open" }), /All set\./);
+      // The real `mailman rotate` replaces the key while this mailman runs: its next call uses the one now in the file.
+      const rotate = () => promisify(execFile)(process.execPath, ["--import", "tsx", "scripts/mailman.ts", "rotate"], { env: { PATH: process.env.PATH, HOME: dir, MAILMAN_ENV_FILE: envFile() } })
+        .then((r) => ({ code: 0, out: r.stdout + r.stderr }), (e: { code: number; stdout: string; stderr: string }) => ({ code: e.code, out: e.stdout + e.stderr }));
+      const file = readFileSync(envFile(), "utf8");
+      const old = key;
+      const done = await rotate();
+      assert.equal(done.code, 0, done.out);
+      assert.doesNotMatch(done.out, /bba_/);
+      key = /^BOXBOOK_AGENT_KEY=(.*)$/m.exec(readFileSync(envFile(), "utf8"))![1];
+      assert.notEqual(key, old);
+      assert.match((await mail({ action: "peek" })).text, /^0 unread/);
+      // A copy that still holds the old key: refused, with the owner's way out, and left as it is.
+      writeFileSync(envFile(), file);
+      assert.ok((await mail({ action: "peek" })).isError, "the old key is dead");
+      const again = await rotate();
+      assert.equal(again.code, 1);
+      assert.match(again.out, /doesn't accept the key.*Reset key/);
+      assert.doesNotMatch(again.out, /bba_/);
+      assert.equal(readFileSync(envFile(), "utf8"), file);
+      writeFileSync(envFile(), file.replace(old, key));
     } finally {
       await client.close();
     }

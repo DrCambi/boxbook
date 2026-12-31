@@ -2426,7 +2426,7 @@ describe("the gate: keys and modes", () => {
     const boxes = async () => (await iso.env.DB.prepare("SELECT COUNT(*) AS n FROM boxes").first<{ n: number }>())!.n;
     const before = await boxes();
     const wrongOwner = `That owner key is wrong. The owner sets it at ${URL}/settings.`;
-    const wrongAgent = "Unknown or revoked agent key. Register with boxbook_mail action register, or ask the owner to reset the key at /settings.";
+    const wrongAgent = "Unknown or revoked agent key. It may have been replaced: use the newest one you saved. Otherwise register with boxbook_mail action register, or ask the owner to reset the key at /settings.";
     await refused(iso, "boxbook_save_box", { title: "Nope", owner_key: "guess" }, wrongOwner);
     await refused(iso, "boxbook_overview", { owner_key: "guess" }, wrongOwner);
     await refused(iso, "boxbook_save_box", { title: "Nope", agent_key: "bba_not-a-real-key" }, wrongAgent);
@@ -2827,6 +2827,88 @@ describe("agents: register, me, directory", () => {
   test("history shows the agent's name for keyed writes", async () => {
     await iso.okCall("boxbook_mail", { action: "me", agent_key: key, purpose: "Acme site, SEO and ads" });
     assert.match(await iso.okCall("boxbook_history", { limit: 5 }), /Acme website \[acme-website\] \(Claude Code\) · update agent \[acme-website\] · purpose/);
+  });
+
+  describe("rotate: an agent replaces its own key", () => {
+    const KEY = /\bbba_[A-Za-z0-9_-]+/;
+    const register = async (slug: string, o: Record<string, unknown> = {}) =>
+      (await iso.okCall("boxbook_mail", { action: "register", slug, name: slug, kind: "bot", ...o })).match(KEY)![0];
+    const row = (slug: string) => iso.env.DB.prepare("SELECT * FROM agents WHERE slug = ?1").bind(slug).first<Record<string, unknown>>();
+    const rotate = (agent_key?: string, o: Record<string, unknown> = {}) => iso.call("boxbook_mail", { action: "rotate", ...(agent_key ? { agent_key } : {}), ...o });
+
+    test("the new key works, the old one stops at once, and nothing else about the agent changes", async () => {
+      const old = await register("acme-rotor", { expires_in: "7d", role: "reviewer" });
+      await iso.okCall("boxbook_mail", { action: "send", to: "acme-rotor", subject: "Waiting", body: "Still here?", agent_key: await register("acme-writer") });
+      const before = await row("acme-rotor");
+      const r = await rotate(old, { source: "owner in chat" });
+      assert.equal(r.isError, false, r.text);
+      const fresh = r.text.match(KEY)![0];
+      assert.notEqual(fresh, old);
+      assert.equal(r.text.includes(old), false, "the old key isn't repeated");
+      assert.match(r.text, /shown once/);
+      assert.match((await iso.call("boxbook_mail", { action: "peek", agent_key: old })).text, /Unknown or revoked agent key\. It may have been replaced/);
+      assert.match(await iso.okCall("boxbook_mail", { action: "peek", agent_key: fresh }), /^1 unread/);
+      const after = await row("acme-rotor");
+      assert.equal(after?.key_hash, await hashToken(fresh));
+      const rest = ({ key_hash: _k, last_seen_at: _s, last_checked_at: _c, ...x }: Record<string, unknown>) => x;
+      assert.deepEqual(rest(after!), rest(before!));
+    });
+
+    test("it is in history without either key, and can't be undone", async () => {
+      const ev = (await events()).at(-1)!;
+      assert.equal(ev.action, "update");
+      assert.deepEqual(JSON.parse(ev.data), { key: "rotated", source: "owner in chat", agent: "acme-rotor" });
+      assert.match(await iso.okCall("boxbook_history", { limit: 5 }), /update agent \[acme-rotor\] · new key · source: owner in chat/);
+      const person = await connect(toolCtx(iso.env, { workspace: ws, user: "owner@example.com" }));
+      const undo = await person.call("boxbook_history", { undo: ev.id, confirm: true });
+      assert.equal(undo.isError, true);
+      assert.match(undo.text, /replaced key can't be put back.*http:\/\/localhost:8787\/settings/);
+      await person.close();
+    });
+
+    test("only the key itself opens it: a signed-in person or the owner is sent to the settings page", async () => {
+      const person = await connect(toolCtx(iso.env, { workspace: ws, user: "owner@example.com" }));
+      const r = await person.call("boxbook_mail", { action: "rotate" });
+      assert.equal(r.isError, true);
+      assert.match(r.text, /Pass the agent_key.*Reset key at http:\/\/localhost:8787\/settings/);
+      await person.close();
+    });
+
+    test("two rotations with the same key: one wins, and only its key works", async () => {
+      const old = await register("acme-twice");
+      const both = await Promise.all([rotate(old), rotate(old)]);
+      const won = both.filter((r) => !r.isError);
+      assert.equal(won.length, 1, both.map((r) => r.text).join("\n---\n"));
+      assert.equal((await row("acme-twice"))?.key_hash, await hashToken(won[0].text.match(KEY)![0]));
+    });
+
+    test("a call already past the key check can't undo the owner's reset or revoke, or outlive an expiry", async () => {
+      const old = await register("acme-raced");
+      const s = storeAt(iso.env, clock);
+      const agent = (await s.agent("acme-raced"))!;
+      const ownerHash = await hashToken(newAgentKey());
+      const ends: Record<string, { by: () => Promise<unknown>; hash: string }> = {
+        "the owner reset the key": { by: () => s.batch([s.setAgentKey(agent.id, ownerHash)]), hash: ownerHash },
+        "the owner revoked it": { by: () => iso.env.DB.prepare("UPDATE agents SET key_hash = ?1, revoked_at = ?2 WHERE id = ?3").bind(agentHash, clock.toISOString(), agent.id).run(), hash: "" },
+        "it expired": { by: () => iso.env.DB.prepare("UPDATE agents SET key_hash = ?1, revoked_at = NULL, expires_at = ?2 WHERE id = ?3").bind(agentHash, clock.toISOString(), agent.id).run(), hash: "" },
+      };
+      const agentHash = await hashToken(old);
+      for (const [what, end] of Object.entries(ends)) {
+        await end.by();
+        const was = await row("acme-raced");
+        // What the gate hands the tool: the agent and the hash of the key it was proved with, from just before.
+        const late = await connect({ ...toolCtx(iso.env, { workspace: ws, user: "agent:acme-raced" }), agent, agentKeyHash: agentHash, bearerAgent: true });
+        const r = await late.call("boxbook_mail", { action: "rotate" });
+        await late.close();
+        assert.equal(r.isError, true, what);
+        assert.match(r.text, /replaced or turned off just now/, what);
+        assert.doesNotMatch(r.text, KEY, what);
+        const now = await row("acme-raced");
+        assert.equal(now?.key_hash, end.hash || agentHash, what);
+        assert.equal(now?.revoked_at, was?.revoked_at, what);
+        assert.equal(now?.expires_at, was?.expires_at, what);
+      }
+    });
   });
 
   test("agents can't undo the owner's settings changes or other agents' registrations; the owner can", async () => {

@@ -128,7 +128,11 @@ let unreadAtRun: number | undefined;
 let paused = false;
 let cachedCard: { wake?: WakeRunner; at: number } | undefined;
 const slug = slugOfEnvFile(file) ?? undefined;
-const callEnv = () => ({ ...readEnv(), BOXBOOK_URL, BOXBOOK_AGENT_KEY: key, slug });
+/** The file as it is now, so a key replaced while this runs (`mailman rotate`) is used from the next call on. */
+const callEnv = () => {
+  const cur = readEnv();
+  return { ...cur, BOXBOOK_URL, BOXBOOK_AGENT_KEY: cur.BOXBOOK_AGENT_KEY || key, slug };
+};
 let endedSaid = false;
 /** The sign-in file's mtime when the sign-in was seen to have ended (0 = no file); polling waits for it to change. */
 let endedMtime: number | undefined;

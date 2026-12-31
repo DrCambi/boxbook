@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import worker from "../src/index";
 import { parseEnvFile } from "../src/mailman";
-import { listenerHandler, runLogin } from "../scripts/mailman-login";
+import { listenerHandler, runLogin, runRotate } from "../scripts/mailman-login";
 import { NotRestricted, authHeaders, mailCall } from "../scripts/mail-client";
 import { mailbox } from "../scripts/codex-mailbox";
 import { loginPath, readLogin } from "../scripts/login-file";
@@ -415,5 +415,81 @@ describe("login", () => {
     assert.deepEqual(access.s.revoked, ["rt-secret-1"]);
     assert.equal(existsSync(loginPath("acme-website")), false);
     assert.ok(existsSync(envFile()), "the agent key stays");
+  });
+});
+
+describe("rotate", () => {
+  const rotate = (argv: string[], env: Record<string, string | undefined> = {}) => runRotate(argv, { env, out: (l) => lines.push(l), fetch: access.fetch, now: () => clock });
+  const saved = (path = envFile()) => parseEnvFile(readFileSync(path, "utf8")).BOXBOOK_AGENT_KEY;
+  const me = (key: string) => mailCall({ BOXBOOK_URL: BASE, BOXBOOK_AGENT_KEY: key, slug: "acme-website" }, { action: "me" }, { fetch: access.fetch, now: () => clock });
+  const setUp = async (extra: string[] = []) => {
+    const q = await start(extra);
+    assert.equal(await run(["--slug", "acme-website", "--finish", `${q.get("state")}:${access.s.code}`]), 0, output());
+    lines = [];
+  };
+
+  test("saves the new key in the agent's file without printing it, and keeps the file's other lines", async () => {
+    await setUp();
+    writeFileSync(envFile(), `# mine\n${readFileSync(envFile(), "utf8")}MAILMAN_WAKE=off\n`);
+    const before = readFileSync(envFile(), "utf8");
+    const old = saved();
+    assert.equal(await rotate(["--slug", "acme-website"]), 0, output());
+    const fresh = saved();
+    assert.match(fresh, /^bba_/);
+    assert.notEqual(fresh, old);
+    assert.equal(readFileSync(envFile(), "utf8"), before.replace(old, fresh));
+    assert.equal(mode(envFile()), 0o600);
+    assert.match(await me(fresh), /\[acme-website\]/);
+    await assert.rejects(me(old));
+    assert.ok(output().includes(envFile()));
+    assert.equal(existsSync(`${envFile()}.lock`), false);
+    noSecrets();
+  });
+
+  test("a Codex mailbox: --runner codex, and its watcher goes on with the new key", async () => {
+    await setUp(["--runner", "codex"]);
+    const path = join(cfg, "codex-acme-website.env");
+    const old = saved(path);
+    const box = mailbox("acme-website", (env, args) => mailCall(env, args, { fetch: access.fetch, now: () => clock }));
+    assert.equal(await rotate(["--slug", "acme-website", "--runner", "codex"]), 0, output());
+    assert.notEqual(saved(path), old);
+    assert.deepEqual(await box.poll(), { unread: 0, headers: [] });
+    assert.equal(mailbox("acme-website").binding, box.binding, "a pin made before the rotation still fits");
+    noSecrets();
+  });
+
+  test("without --slug it is the file the mailman itself would read", async () => {
+    await setUp();
+    const old = saved();
+    assert.equal(await rotate([], { MAILMAN_ENV_FILE: envFile() }), 0, output());
+    assert.notEqual(saved(), old);
+  });
+
+  test("no answer: the file is left alone and it says to run it again; a refused key names the owner's way out", async () => {
+    await setUp();
+    const before = readFileSync(envFile(), "utf8");
+    access.s.failMcp = (h) => h.has("x-boxbook-agent-key");
+    assert.equal(await rotate(["--slug", "acme-website"]), 1);
+    assert.match(output(), /No answer.*Run this again/s);
+    assert.equal(readFileSync(envFile(), "utf8"), before);
+    access.s.failMcp = null;
+    await t.env.DB.prepare("UPDATE agents SET key_hash = 'other' WHERE slug = 'acme-website'").run();
+    lines = [];
+    assert.equal(await rotate(["--slug", "acme-website"]), 1);
+    assert.match(output(), /Reset key/);
+    assert.match(output(), /\/settings/);
+    assert.equal(readFileSync(envFile(), "utf8"), before);
+    noSecrets();
+  });
+
+  test("a missing file, a file without a key and an unknown option change nothing", async () => {
+    assert.equal(await rotate(["--slug", "acme-website"]), 1);
+    assert.match(output(), /mailman-acme-website\.env/);
+    writeFileSync(envFile(), `BOXBOOK_URL=${BASE}\n`);
+    assert.equal(await rotate(["--slug", "acme-website"]), 1);
+    assert.equal(await rotate(["--slug", "acme-website", "--finish"]), 1);
+    assert.equal(await rotate(["--slug", "../x"]), 1);
+    assert.equal(readFileSync(envFile(), "utf8"), `BOXBOOK_URL=${BASE}\n`);
+    assert.equal(access.s.mcpCalls, 0);
   });
 });

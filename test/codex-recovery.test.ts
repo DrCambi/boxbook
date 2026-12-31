@@ -131,13 +131,19 @@ test("mailman CLI survives a missing package, recovers via discovery and stays i
   const run = () => promisify(execFile)(process.execPath, [
     "--import", "tsx", "scripts/mailman-codex.ts", "queue", slug, target, "--once",
   ], { env: { PATH: dir + ":/usr/bin:/bin", BOXBOOK_CONFIG_DIR: dir, NO_PROXY: "127.0.0.1" }, timeout: 15000 });
-  const before = readFileSync(state, "utf8");
+  // The pin above is from before keys could be replaced: bound to the key. Starting binds it to the mailbox instead.
+  const rebound = createHash("sha256").update(JSON.stringify([slug, url, dir])).digest("hex");
   await assert.rejects(run(), /Codex CLI unavailable/);
-  assert.equal(readFileSync(state, "utf8"), before, "no intent during package discovery");
+  assert.deepEqual(JSON.parse(readFileSync(state, "utf8")), { binding: rebound, thread: target, seen: [] }, "no intent during package discovery");
   script("new.exe", 'echo accepted >> "$BOXBOOK_CONFIG_DIR/calls"');
   assert.match((await run()).stdout, /queued/);
+  // The agent's key is replaced while the watcher is stopped: the pin still fits.
+  writeFileSync(join(dir, "codex-example-dev.env"), `BOXBOOK_URL=${url}\nBOXBOOK_AGENT_KEY=bba_newer\nBOXBOOK_AGENT_DIR=${dir}\n`);
   assert.match((await run()).stdout, /idle/);
   assert.equal(readFileSync(join(dir, "calls"), "utf8"), "accepted\n");
+  // Another project folder is another mailbox: no matching pin.
+  writeFileSync(join(dir, "codex-example-dev.env"), `BOXBOOK_URL=${url}\nBOXBOOK_AGENT_KEY=bba_newer\nBOXBOOK_AGENT_DIR=${dir}/other\n`);
+  await assert.rejects(run(), /No matching pin/);
   assert.equal(readFileSync(join(dir, "probes"), "utf8"), "probe\nprobe\n");
   const health = loadHealth(join(dir, "codex-example-dev.health.json"));
   assert.equal(health.status, "idle");

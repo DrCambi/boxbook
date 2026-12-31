@@ -83,7 +83,7 @@ export function gate<A extends Keyed>(
     if (ctx.bearerAgent && k !== "mail") {
       throw new UserError("An agent key opens only boxbook_mail. For the rest of Boxbook use a workspace API token (bbk_...) and pass agent_key.");
     }
-    const saved = { agent: ctx.agent, owner: ctx.owner, whoAgent: ctx.store.who.agent, client: ctx.store.who.client };
+    const saved = { agent: ctx.agent, agentKeyHash: ctx.agentKeyHash, owner: ctx.owner, whoAgent: ctx.store.who.agent, client: ctx.store.who.client };
     try {
       // 3. The owner key, trimmed as /settings trims it when it's saved.
       if (owner_key) {
@@ -93,14 +93,16 @@ export function gate<A extends Keyed>(
       // 4. The agent key; in signed and strict mode an agent works only once the owner approved it.
       const mode = ctx.workspace.agent_mode;
       if (agent_key) {
-        const row = await ctx.store.agentByKeyHash(await hashToken(agent_key.trim()));
+        const hash = await hashToken(agent_key.trim());
+        const row = await ctx.store.agentByKeyHash(hash);
         if (!row) {
-          const was = await ctx.store.agentOfKeyHash(await hashToken(agent_key.trim()));
+          const was = await ctx.store.agentOfKeyHash(hash);
           if (was && agentExpired(was, ctx.now().toISOString())) {
             throw new UserError(`That agent key expired: [${was.slug}] was a temporary agent. Register again with boxbook_mail action register (the address is free), or ask the owner to bring it back at /settings.`);
           }
-          throw new UserError("Unknown or revoked agent key. Register with boxbook_mail action register, or ask the owner to reset the key at /settings.");
+          throw new UserError("Unknown or revoked agent key. It may have been replaced: use the newest one you saved. Otherwise register with boxbook_mail action register, or ask the owner to reset the key at /settings.");
         }
+        ctx.agentKeyHash = hash;
         if (!(ctx.bearerAgent && ctx.agent?.slug === row.slug)) {
           ctx.agent = row;
           ctx.store.who.agent = row.slug;
@@ -130,6 +132,7 @@ export function gate<A extends Keyed>(
       return await fn(rest);
     } finally {
       ctx.agent = saved.agent;
+      ctx.agentKeyHash = saved.agentKeyHash;
       ctx.owner = saved.owner;
       ctx.store.who.agent = saved.whoAgent;
       ctx.store.who.client = saved.client;

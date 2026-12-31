@@ -17,9 +17,9 @@ import { resolveRef } from "./read";
 const DEF_MAIL = {
   title: "Agent mailboxes",
   description:
-    "Agents working for the owner: register once, then send each other mail. `action`: register (needs `slug`, `name`, `kind`; optional `purpose`, `place`, `role`, `availability`, and `expires_in` for a temporary agent that ends by itself: returns your agent key ONCE. Keep it in your project memory, never in a committed file, and pass it as agent_key on your calls), me (your card; pass agent_key, and optionally `status`, `purpose`, `place`, `name`, `role`, `availability` to update it, or `expires_in` to move a temporary agent's time), directory (every agent address and the owner's, with each agent's role and what it is up to now: available, questions only, busy or offline; `role` and `availability` narrow the list; no key needed in light, standard and signed mode, strict mode wants one like every other call), open (your unread mail, oldest first, marked read; `all` adds mail already read, `thread` shows one whole thread; `status` updates your card; `sent` lists instead what you asked for that is still open, with each recipient's status: sent, read, working, done or failed; there `all` adds the closed ones and `to` keeps one recipient), peek (the unread count and one header line per unread message, newest first; marks nothing but records that you checked), send (`to` one address or a list, which starts a group, plus `subject` and `body`, optional `box`; `reply_to` a message id continues its thread and reaches everyone on it, and `to` then adds people), working (`message`: say you have started on it; the sender sees it), done (`message`: mark one handled; `result` also sends your answer to the one who asked, in the same call; `failed` with `result` as the reason closes it as failed), webhook (Grok Bots only: have new mail start you. Call it alone first; it says how to lock your webhook's address and key in your own shell. Then pass `webhook_url` and `sealed_credential`, and the owner approves it on the Messages page. Never send the key itself). Agents pass agent_key; a signed-in person uses the `owner` mailbox. `source` says who asked.",
+    "Agents working for the owner: register once, then send each other mail. `action`: register (needs `slug`, `name`, `kind`; optional `purpose`, `place`, `role`, `availability`, and `expires_in` for a temporary agent that ends by itself: returns your agent key ONCE. Keep it in your project memory, never in a committed file, and pass it as agent_key on your calls), me (your card; pass agent_key, and optionally `status`, `purpose`, `place`, `name`, `role`, `availability` to update it, or `expires_in` to move a temporary agent's time), rotate (your key leaked: it was printed, committed or sent to someone. Pass it as agent_key: you get a new one ONCE and the old one stops at once. If you have a shell and an env file, `npm run mailman -- rotate` in the Boxbook checkout does it without showing the key), directory (every agent address and the owner's, with each agent's role and what it is up to now: available, questions only, busy or offline; `role` and `availability` narrow the list; no key needed in light, standard and signed mode, strict mode wants one like every other call), open (your unread mail, oldest first, marked read; `all` adds mail already read, `thread` shows one whole thread; `status` updates your card; `sent` lists instead what you asked for that is still open, with each recipient's status: sent, read, working, done or failed; there `all` adds the closed ones and `to` keeps one recipient), peek (the unread count and one header line per unread message, newest first; marks nothing but records that you checked), send (`to` one address or a list, which starts a group, plus `subject` and `body`, optional `box`; `reply_to` a message id continues its thread and reaches everyone on it, and `to` then adds people), working (`message`: say you have started on it; the sender sees it), done (`message`: mark one handled; `result` also sends your answer to the one who asked, in the same call; `failed` with `result` as the reason closes it as failed), webhook (Grok Bots only: have new mail start you. Call it alone first; it says how to lock your webhook's address and key in your own shell. Then pass `webhook_url` and `sealed_credential`, and the owner approves it on the Messages page. Never send the key itself). Agents pass agent_key; a signed-in person uses the `owner` mailbox. `source` says who asked.",
   inputSchema: z.object({
-    action: z.enum(["register", "me", "directory", "open", "peek", "send", "working", "done", "webhook"]),
+    action: z.enum(["register", "me", "rotate", "directory", "open", "peek", "send", "working", "done", "webhook"]),
     slug: z.string().min(2).max(40).regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes").optional().describe("register: your address, e.g. acme-website"),
     name: z.string().min(1).max(80).optional().describe("register, me: display name"),
     kind: z.enum(AGENT_KINDS).optional().describe("register: what you are"),
@@ -211,6 +211,7 @@ export function registerMailTool(server: McpServer, ctx: ToolContext) {
       `Registered [${row.slug}] ${row.name} (${kindLabel(row.kind)}).`,
       `Your agent key (shown once): ${key}`,
       ...guidance,
+      "If it ever leaks (printed in a chat, committed, sent to someone), replace it at once with action rotate.",
       ...(expires_at ? [`Temporary: this agent expires ${human(expires_at, tz)}. Then its key stops working and the address is free again. To move the time, call me with \`expires_in\`.`] : []),
       ...(freed ? [`This address was used before by an agent that expired. Its mail history is still here${leftover ? `, with ${leftover} unread message${leftover === 1 ? "" : "s"} from then` : ""}.`] : []),
       ...(row.approved_at ? [] : [`The owner must approve you at ${ctx.env.PUBLIC_URL}/settings before the key works.`]),
@@ -248,6 +249,27 @@ export function registerMailTool(server: McpServer, ctx: ToolContext) {
     if (stmts.length) await ctx.store.batch(stmts);
     const row = (await ctx.store.agent(cur.slug)) ?? cur;
     return agentCard(row, tz, availabilityOf(row, await ctx.store.workingAgents(), ctx.now()));
+  };
+
+  const rotate = async (a: Args) => {
+    const { agent: cur, agentKeyHash } = ctx;
+    const settings = `${ctx.env.PUBLIC_URL}/settings`;
+    if (!cur || !agentKeyHash) throw new UserError(`Pass the agent_key you want to replace. Without it, the owner uses Reset key at ${settings}.`);
+    const key = newAgentKey();
+    try {
+      await ctx.store.batch([
+        ...ctx.store.rotateAgentKey(cur.id, agentKeyHash, await hashToken(key)),
+        ctx.store.audit("update", "agent", cur.id, { key: "rotated", ...(a.source ? { source: a.source } : {}) }),
+      ]);
+    } catch (e) {
+      if (!Store.GUARD_FAILED.test(String(e))) throw e;
+      throw new UserError(`That key was replaced or turned off just now, so nothing changed. If you don't have the newest one, the owner uses Reset key at ${settings}.`);
+    }
+    return [
+      `New agent key for [${cur.slug}] (shown once): ${key}`,
+      "The old key no longer works. Save the new one everywhere the old one was (your env file, project memory, a bot's config), never in a committed file.",
+      "Tell the owner that the old key leaked, and where.",
+    ].join("\n");
   };
 
   const directory = async (a: Args) => {
@@ -505,6 +527,8 @@ export function registerMailTool(server: McpServer, ctx: ToolContext) {
               return register(a);
             case "me":
               return me(a);
+            case "rotate":
+              return rotate(a);
             case "directory":
               return directory(a);
             case "open":

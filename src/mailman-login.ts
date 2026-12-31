@@ -94,8 +94,8 @@ export function mergeMcpJson(existing: string | null, o: { tsx: string; script: 
   return { text: `${JSON.stringify(doc, null, 2)}\n` };
 }
 
-/** The env file with the three values set: an existing line is replaced where it stands, the rest is kept. */
-export function envFileText(existing: string, set: { BOXBOOK_URL: string; BOXBOOK_AGENT_KEY: string; BOXBOOK_AGENT_DIR: string }): string {
+/** The env file with these values set: an existing line is replaced where it stands, the rest is kept. */
+export function envFileText(existing: string, set: Record<string, string>): string {
   const left = new Map(Object.entries(set));
   const lines = existing.replace(/\s+$/, "").split(/\r?\n/).filter((l, i, all) => l !== "" || all.length > 1);
   const out = lines.flatMap((line) => {

@@ -133,6 +133,16 @@ describe("agent keys as bearer tokens", () => {
     // A bearer's calls count as being seen, so others don't see it as offline while it works.
     assert.ok((await t.env.DB.prepare("SELECT last_seen_at FROM agents WHERE id = 'agt_m'").first<{ last_seen_at: string | null }>())!.last_seen_at);
   });
+  test("a bba_ bearer replaces its own key, and the old one opens nothing afterwards", async () => {
+    const old = newAgentKey();
+    await t.env.DB.prepare("INSERT INTO agents (id, workspace, slug, name, kind, key_hash, approved_at) VALUES ('agt_rotor', 'alex', 'acme-rotor', 'Acme rotor', 'bot', ?1, '2026-10-01T00:00:00Z')").bind(await hashToken(old)).run();
+    const text = await tool("", "boxbook_mail", { action: "rotate" }, { authorization: `Bearer ${old}` }, null);
+    const fresh = text.match(/\bbba_[A-Za-z0-9_-]+/)![0];
+    assert.match(await tool("", "boxbook_mail", { action: "me" }, { authorization: `Bearer ${fresh}` }, null), /\[acme-rotor\]/);
+    const c = await identify(new Request(`${BASE}/mcp`, { method: "POST", headers: { "Cf-Access-Jwt-Assertion": await t.jwt(null), authorization: `Bearer ${old}` } }), t.env);
+    assert.ok(c instanceof Response);
+    assert.equal(c.status, 401);
+  });
   test("an agent revoked or expired between sign-in and the call is no agent: its mailbox stays shut", async () => {
     await t.env.DB.prepare("INSERT INTO agents (id, workspace, slug, name, kind, key_hash, approved_at, revoked_at, expires_at) VALUES ('agt_late', 'alex', 'acme-late', 'Acme late', 'bot', 'h-late', '2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z', NULL), ('agt_over', 'alex', 'acme-over', 'Acme over', 'bot', 'h-over', '2026-10-01T00:00:00Z', NULL, '2020-01-01T00:00:00.000Z')").run();
     const workspace = (await getWorkspace(t.env.DB, "alex"))!;

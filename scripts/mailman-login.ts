@@ -3,6 +3,7 @@
  *   npm --prefix <boxbook checkout> run mailman -- login [--dir <folder>] [--slug <address>] [--name <name>] [--url <boxbook url>]
  *   ... login --slug <address> --finish ['<line the owner pasted>']
  *   ... login --slug <address> --logout
+ *   ... rotate [--slug <address>] [--runner codex]      a new agent key in place of a leaked one
  * `login` prints a link and returns; the owner signs in on any device. A browser on this machine hands
  * the result to a short-lived local listener; from another device the page shows a line to paste, which
  * `--finish` takes. Then it writes the sign-in and agent files. Only Claude setup edits .mcp.json.
@@ -13,14 +14,16 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEnvFile } from "../src/mailman";
+import { envFilePath, parseEnvFile, slugOfEnvFile } from "../src/mailman";
 import {
   type Pending, REFUSAL, authLink, envFileText, lapsed, mergeMcpJson, newState, parsePaste, portOf, redirectFor, sh, slugFromFolder, validSlug,
 } from "../src/mailman-login";
+import { codexBinding } from "./codex-mailbox";
 import { configDir, envPath, form, loginPath, oauthMeta, readLogin, revokeLogin, saveLogin, withLock, writePrivate } from "./login-file";
-import { type MailEnv, toolCall } from "./mail-client";
+import { type MailEnv, mailResult, toolCall } from "./mail-client";
 
 export type LoginIo = {
   env: Record<string, string | undefined>;
@@ -47,6 +50,16 @@ const readJson = <T>(path: string): T | null => {
     return null;
   }
 };
+/**
+ * Save values in an agent's env file as it is now, unless another key than `was` landed there while Boxbook was asked
+ * (someone edited it, or took over a lock that went stale): then false, and the file stays as it is.
+ */
+function saveKey(file: string, was: string, set: Record<string, string>): boolean {
+  const now = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if ((parseEnvFile(now).BOXBOOK_AGENT_KEY ?? "") !== was) return false;
+  writePrivate(file, envFileText(now, set));
+  return true;
+}
 const readEnvFile = (slug: string, codex = false) => (existsSync(envPath(slug, codex)) ? readFileSync(envPath(slug, codex), "utf8") : "");
 
 function flags(argv: string[]) {
@@ -147,6 +160,58 @@ export async function runLogin(argv: string[], io: LoginIo): Promise<number> {
   }
 }
 
+/**
+ * `mailman rotate`: the agent's leaked key is replaced and the new one goes straight into its env file. Neither key is
+ * printed: keys mostly leak by being shown in a chat, and a new one shown there would leak as well.
+ */
+export async function runRotate(argv: string[], io: LoginIo): Promise<number> {
+  const fail = (line: string) => {
+    io.out(`mailman rotate: ${line.replace(/bba_\S+/g, "bba_…")}`);
+    return 1;
+  };
+  try {
+    const f = flags(argv);
+    const codex = f.runner === "codex";
+    const given = f.slug === undefined ? null : String(f.slug); // "" is a mistake, never "the default file"
+    if (Object.keys(f).some((k) => k !== "slug" && k !== "runner") || (f.runner !== undefined && !codex) || (codex && given === null)) return fail("Usage: npm run mailman -- rotate [--slug <address>] [--runner codex, with --slug]");
+    if (given !== null && !validSlug(given)) return fail(`"${given}" can't be an agent address.`);
+    // Without --slug: the file the mailman itself reads.
+    const file = given === null ? envFilePath(io.env, homedir()) : envPath(given, codex);
+    if (!existsSync(file)) return fail(`${file} doesn't exist. Which agent? Pass --slug <address>.`);
+    // The lock file sits beside the env file, so a folder that can't be written to stops this before the key changes.
+    return await withLock(file, async () => {
+      const cur = parseEnvFile(readFileSync(file, "utf8"));
+      const slug = given ?? slugOfEnvFile(file) ?? undefined;
+      if (!cur.BOXBOOK_URL || !cur.BOXBOOK_AGENT_KEY) return fail(`${file} has no BOXBOOK_URL or BOXBOOK_AGENT_KEY.`);
+      const wayOut = `your user presses Reset key at ${cur.BOXBOOK_URL.replace(/\/+$/, "")}/settings (Agents) and puts the new key in ${file} as BOXBOOK_AGENT_KEY`;
+      let res: { isError: boolean; text: string };
+      try {
+        res = await mailResult({ ...cur, BOXBOOK_URL: cur.BOXBOOK_URL, BOXBOOK_AGENT_KEY: cur.BOXBOOK_AGENT_KEY, slug }, { action: "rotate", source: "mailman rotate" }, io);
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        // The Worker's own two refusals of a key (src/identity.ts); anything else, Cloudflare Access included, says nothing about it.
+        if (/revoked or expired agent key|agent key doesn't belong/.test(why)) return fail(`Boxbook doesn't accept the key saved in ${file}, so it may already be replaced or revoked. If so, ${wayOut}.`);
+        return fail(`No answer from Boxbook (${why.split("\n")[0]}), so the key may or may not have changed. Run this again. If it then says the key isn't accepted, ${wayOut}.`);
+      }
+      const key = /\bbba_[A-Za-z0-9_-]+/.exec(res.text)?.[0];
+      if (res.isError || !key) return fail(`Boxbook answered: ${res.text.split("\n")[0]}`);
+      const unsaved = (why: string) => fail(`The old key is off, but the new one couldn't be saved (${why}). Now ${wayOut}.`);
+      const pin: Record<string, string> = codex ? { CODEX_BINDING: `${codexBinding(given!, { ...cur, BOXBOOK_AGENT_KEY: key, CODEX_BINDING: "" })}:${codexBinding(given!, cur)}` } : {};
+      try {
+        if (!saveKey(file, cur.BOXBOOK_AGENT_KEY, { BOXBOOK_AGENT_KEY: key, ...pin })) return unsaved("another key was put in the file meanwhile");
+      } catch (err) {
+        return unsaved(err instanceof Error ? err.message : String(err));
+      }
+      io.out(`The agent key${slug ? ` of [${slug}]` : ""} is replaced. The new one is in ${file} (not shown here); the old one no longer works.`);
+      io.out("A running mailman uses it from its next check on. If the key was also saved somewhere else (project memory, another computer, a bot's config), that copy is dead: read it from this file. Never print it.");
+      io.out("Tell your user that the old key leaked, and where.");
+      return 0;
+    });
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  }
+}
+
 /** True when the Boxbook refuses a non-mail tool to this sign-in, false when it lets it through. Throws when it can't be reached. */
 async function restricted(env: MailEnv, io: LoginIo): Promise<boolean> {
   const res = await toolCall({ ...env, CF_ACCESS_CLIENT_ID: undefined, CF_ACCESS_CLIENT_SECRET: undefined }, "boxbook_overview", {}, io);
@@ -206,12 +271,15 @@ async function exchange(pending: Pending, code: string, io: LoginIo & { now?: ()
   return setUp({ slug, codex: pending.codex, folder: pending.folder, name: pending.name, url }, io);
 }
 
-/** With a working sign-in on disk: keep or register the key, then configure the selected runner. */
-async function setUp(a: { codex?: boolean; slug: string; folder: string; name?: string; url: string }, io: LoginIo & { checkout: string }): Promise<Result> {
+type SetUp = { codex?: boolean; slug: string; folder: string; name?: string; url: string };
+
+/** With a working sign-in on disk: keep or register the key, then configure the selected runner. Never while `rotate` replaces that key. */
+const setUp = (a: SetUp, io: LoginIo & { checkout: string }): Promise<Result> => withLock(envPath(a.slug, a.codex), () => setUpLocked(a, io));
+
+async function setUpLocked(a: SetUp, io: LoginIo & { checkout: string }): Promise<Result> {
   const { slug, folder, url, codex = false } = a;
   const file = envPath(slug, codex);
-  const before = readEnvFile(slug, codex);
-  const fileEnv = parseEnvFile(before);
+  const fileEnv = parseEnvFile(readEnvFile(slug, codex));
   const base: MailEnv = { BOXBOOK_URL: url, BOXBOOK_AGENT_KEY: "", slug };
   let key = fileEnv.BOXBOOK_AGENT_KEY ?? "";
   let waiting = false;
@@ -252,7 +320,9 @@ async function setUp(a: { codex?: boolean; slug: string; folder: string; name?: 
     key = found;
     waiting = /owner must approve you/.test(made.text);
   }
-  writePrivate(file, envFileText(before, { BOXBOOK_URL: url, BOXBOOK_AGENT_KEY: key, BOXBOOK_AGENT_DIR: folder }));
+  if (!saveKey(file, fileEnv.BOXBOOK_AGENT_KEY ?? "", { BOXBOOK_URL: url, BOXBOOK_AGENT_KEY: key, BOXBOOK_AGENT_DIR: folder })) {
+    return { ok: false, lines: [`Signed in, but another key was put in ${file} meanwhile, so it was left alone. Run login again.`] };
+  }
 
   if (codex) return {
     ok: true,

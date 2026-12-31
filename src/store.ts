@@ -1498,6 +1498,21 @@ export class Store {
   }
 
   /**
+   * An agent replaces its own key, `from` by `to`. Unlike `setAgentKey` (the owner's) it brings nothing back: the
+   * first statement is a guard like assertMailOpen, and the batch fails unless the agent is live and `from` is still
+   * its key. So whoever holds a leaked key can't undo the owner's reset or revoke with a call already on its way.
+   */
+  rotateAgentKey(id: string, from: string, to: string): D1PreparedStatement[] {
+    return [
+      this.q(
+        `SELECT CASE WHEN EXISTS (SELECT 1 FROM agents WHERE workspace = ?1 AND id = ?2 AND key_hash = ?3 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?4)) THEN 1 ELSE abs(-9223372036854775808) END`,
+        id, from, this.who.now().toISOString(),
+      ),
+      this.q("UPDATE agents SET key_hash = ?3 WHERE workspace = ?1 AND id = ?2", id, to),
+    ];
+  }
+
+  /**
    * An expired agent's address goes to a new registration: a new key and a fresh start, on the same row (mail
    * is kept by address, but nobody is working on it now). The first statement is a guard like assertMailOpen:
    * the batch fails unless the agent is still expired (`agentExpired` in SQL), so of two callers only one gets

@@ -61,6 +61,7 @@ export interface ToolContext {
   transport?: Transport; // verified vs. declared transport behind the call, see src/client.ts
   now: () => Date;
   agent?: AgentRow; // the agent behind an agent key, when the caller holds one
+  agentKeyHash?: string; // the hash of the key that proved `agent`: rotate replaces that key and no other
   owner?: boolean; // the caller proved the workspace owner key
   bearerAgent?: boolean; // the request came in with an agent key (bba_...), or as a mailman sign-in with its key
   mailSent?: () => void; // mail was just delivered: wake the bots it is for, in the background (src/wake.ts)

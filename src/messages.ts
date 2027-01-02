@@ -6,7 +6,7 @@
  * is written here ("via Boxbook website") came from a browser signed in as them. Forms are protected like those at /settings.
  * `?show=all` adds the chats agents have among themselves, to read only: opening one changes nothing in it.
  */
-import { mailStatus, mailboxOf, statusLine, viaSegment } from "./agents";
+import { isOnline, OFFLINE_AFTER_MS, mailStatus, mailboxOf, statusLine, viaSegment } from "./agents";
 import { UserError } from "./db";
 import type { Env, ToolContext } from "./env";
 import type { Caller } from "./identity";
@@ -40,6 +40,9 @@ header.big{border:0}header.big h1{flex:1;font-size:1.9rem;letter-spacing:-.02em}
 .ask{background:var(--soft);border-radius:.8rem;padding:.75rem 1rem;margin:.25rem 0 .75rem}.ask p{margin:0 0 .5rem}.ask button{margin:0;min-height:2.75rem;border-radius:.8rem}.ask .yes{background:var(--mine);color:#fff}
 .find{margin:.25rem 0 .5rem}input.find,input.name{box-sizing:border-box;width:100%;font:inherit;color:inherit;background:var(--soft);border:1px solid transparent;border-radius:.8rem;padding:.55rem .9rem}
 .chat{display:flex;gap:.8rem;align-items:center;padding:.65rem 0}.chat>div{flex:1;min-width:0;border-bottom:1px solid var(--line);padding-bottom:.7rem;margin-bottom:-.7rem}.chat p{margin:0;display:flex;gap:.5rem;align-items:baseline}.chat p>:first-child{flex:1}
+.activity{display:block;font-size:.8rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.activity:before{content:"";display:inline-block;width:.5rem;height:.5rem;border-radius:50%;background:currentColor;margin-right:.38rem;vertical-align:.05rem}
+.activity.online:before{background:#16a34a}.member{padding:.4rem 0;overflow-wrap:anywhere}.member+.member{border-top:1px solid var(--line)}
 .who{font-weight:600}.badge{background:var(--mine);color:#fff;border-radius:1rem;min-width:.55rem;text-align:center;padding:0 .42rem;font-size:.8rem;line-height:1.35rem}
 details.info{flex:1;min-width:0}details.info>summary{display:flex;gap:.6rem;align-items:center;cursor:pointer;list-style:none;min-height:3.25rem}summary::-webkit-details-marker{display:none}.info>summary>div{flex:1;min-width:0}
 .panel{position:absolute;left:0;right:0;top:100%;background:var(--bg);border-bottom:1px solid var(--line);box-shadow:0 1rem 1.5rem #0003;padding:.75rem 0 1rem;max-height:65dvh;overflow:auto}.panel h2{font-size:.9rem;margin:1rem 0 .25rem;border:0;padding:0;color:var(--muted);font-weight:600}
@@ -86,6 +89,12 @@ const refresh = async () => {
       if (stay) toEnd();
     }
     for (const x of ["h1", "#people"]) if ($(x) && $(x, next)) $(x).textContent = $(x, next).textContent;
+    // Refresh activity outside #live without replacing the open panel, draft or checked recipients.
+    for (const x of all("[data-refresh]")) {
+      const fresh = next.getElementById(x.id);
+      if (fresh && fresh.outerHTML !== x.outerHTML) x.replaceWith(fresh);
+      if (!fresh && x.id.startsWith("pick-")) x.textContent = "Agent changed. Reload to refresh.";
+    }
     for (const x of all("[name=csrf]")) x.value = $("[name=csrf]", next)?.value ?? x.value;
     show("");
   } catch {
@@ -224,9 +233,37 @@ export async function handleMessages(request: Request, env: Env, caller: Caller,
   const compose = (who: string, button: string) => `${draft.error ? `<p class="err">${esc(draft.error)}</p>` : ""}<form method="post" class="write" id="write">
 ${hidden("csrf", token)}${hidden("key", crypto.randomUUID())}
 ${who}<p id="joining" aria-live="polite">${draft.to.length ? `${id ? "Adding" : "To"} ${list(draft.to)}` : ""}</p><div class="send"><textarea name="text" rows="1" aria-label="Message" placeholder="Message" maxlength="${TEXT_MAX}" required>${esc(draft.text)}</textarea>${button && `<button aria-label="${button}">↑</button>`}</div></form>`;
-  const picker = (from: typeof live) => `<div class="pick">${from.map((a) => `<label class="check">${face([a.slug], true)}<span>${esc(a.slug)}<br><span class="muted small">${esc(a.name)}</span></span><input type="checkbox" name="to" value="${esc(holderOf(a))}" form="write"${draft.to.includes(a.slug) ? " checked" : ""}></label>`).join("")}</div>`;
-  const search = (what: string) => `<input class="find" type="search" placeholder="Search" aria-label="${what}" autocomplete="off">`;
   const tz = workspace.timezone;
+  const at = now();
+  const bySlug = new Map(agents.map((a) => [a.slug, a]));
+  const online = (slug: string) => {
+    const a = bySlug.get(slug);
+    return !!a && !!a.approved_at && !a.revoked_at && isOnline(a, at);
+  };
+  const short = new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const full = new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  const stamp = (iso: string | null) => iso && Number.isFinite(Date.parse(iso)) ? full.format(new Date(iso)) : "Never";
+  const checked = (iso: string | null) => {
+    if (!iso || !Number.isFinite(Date.parse(iso))) return "Mail never checked";
+    const minutes = Math.floor((at.getTime() - Date.parse(iso)) / 60_000);
+    return "Mail checked " + (minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : short.format(new Date(iso)));
+  };
+  const activity = (slugs: string[]) => {
+    const count = slugs.filter(online).length;
+    const a = bySlug.get(slugs[0]);
+    const text = slugs.length > 1 ? `${count} of ${slugs.length} online`
+      : !a || a.revoked_at ? "Inactive" : !a.approved_at ? "Pending approval"
+      : `${count ? "Online" : "Offline"} · ${checked(a.last_checked_at)}`;
+    return `<span class="activity${count ? " online" : ""}">${esc(text)}</span>`;
+  };
+  const member = (slug: string) => {
+    const a = bySlug.get(slug);
+    if (!a || a.revoked_at) return `<div class="member">${esc(slug)} (revoked)</div>`;
+    const status = !a.approved_at ? "Pending approval" : online(slug) ? "Online" : "Offline";
+    return `<div class="member"><strong>${esc(slug)}</strong> · ${status}<div class="muted small">Last mail check · ${esc(stamp(a.last_checked_at))}<br>Last activity · ${esc(stamp(a.last_seen_at ?? a.created_at))}</div></div>`;
+  };
+  const picker = (from: typeof live) => `<div class="pick">${from.map((a) => `<label class="check">${face([a.slug], true)}<span>${esc(a.slug)}<br><span class="muted small">${esc(a.name)}</span><span data-refresh id="pick-${esc(holderOf(a))}">${activity([a.slug])}</span></span><input type="checkbox" name="to" value="${esc(holderOf(a))}" form="write"${draft.to.includes(a.slug) ? " checked" : ""}></label>`).join("")}</div>`;
+  const search = (what: string) => `<input class="find" type="search" placeholder="Search" aria-label="${what}" autocomplete="off">`;
 
   let body: string;
   if (newest) {
@@ -256,9 +293,10 @@ ${who}<p id="joining" aria-live="polite">${draft.to.length ? `${id ? "Adding" : 
     const adding = more.some((a) => draft.to.includes(a.slug));
     const name = (await store.chatNames())[id];
     const goes = reach.length === others.length ? (reach.length === 1 ? `Goes to ${list(others)}` : `Goes to all ${reach.length}`) : `Goes to ${reach.length} of ${others.length}`;
-    body = `<header><a class="tap back" href="${AT}${show}" aria-label="All chats">‹</a><details class="info"${adding ? " open" : ""}><summary aria-label="${last ? "Chat details: name it, see who is in it, add someone" : "Chat details: see who is in it"}">${face(others, true)}<div><h1 class="one">${esc(titleOf(name, others, newest.subject))}</h1><div class="muted small one" id="people">${others.length > 1 || name ? list(others) : esc(newest.subject)}</div></div><span class="muted" aria-hidden="true">⌄</span></summary>
+    body = `<header><a class="tap back" href="${AT}${show}" aria-label="All chats">‹</a><details class="info"${adding ? " open" : ""}><summary aria-describedby="activity" aria-label="${last ? "Chat details: name it, see who is in it, add someone" : "Chat details: see who is in it"}">${face(others, true)}<div><h1 class="one">${esc(titleOf(name, others, newest.subject))}</h1><div class="muted small one" id="people">${others.length > 1 || name ? list(others) : esc(newest.subject)}</div><div data-refresh id="activity">${activity(others)}</div></div><span class="muted" aria-hidden="true">⌄</span></summary>
 <div class="panel">${last ? `<form method="post" class="set">${hidden("csrf", token)}<input class="name" name="name" maxlength="${NAME_MAX}" value="${esc(name ?? "")}" placeholder="Name this chat" aria-label="Chat name" autocomplete="off"><button>Save</button></form>` : ""}
-<h2>In this chat</h2><div>${others.map((o) => esc(o) + (revoked.has(o) ? " (revoked)" : "")).join("<br>")}</div>${newest.box ? `<h2>Box</h2><div>${esc(newest.box)}</div>` : ""}
+<h2>In this chat</h2><div data-refresh id="members">${others.map(member).join("")}</div>
+<p class="muted small">Online means activity in Boxbook within ${OFFLINE_AFTER_MS / 60_000} minutes. The agent, its mailman or its waker can check mail. A check alone doesn’t mean the agent read your message.</p>${newest.box ? `<h2>Box</h2><div>${esc(newest.box)}</div>` : ""}
 ${more.length && reach.length ? `<h2>Add someone</h2><p class="muted small">They get your next message, and can read the whole conversation.</p>${search("Find an agent")}${picker(more)}` : ""}</div></details></header>
 <div id="live">${rows.map(message).join("")}${reach.length ? `<details class="goes"${draft.error ? " open" : ""}><summary>${goes}</summary><p>Your reply goes to ${list(reach.map((a) => a.slug).sort())}.</p></details>` : `<p class="goes">${last ? "Nobody here can get a reply any more." : "You're not in this chat, so you can only read it."}</p>`}</div>
 ${reach.length || draft.text ? compose(hidden("audience", reach.map(holderOf).join()), reach.length ? "Send" : "") : ""}`;
@@ -276,7 +314,7 @@ ${live.length || draft.text ? compose("", live.length ? "Send" : "") : ""}`;
       const from = mailboxOf(t.from_agent) === "owner" ? "You: " : others.length > 1 ? `${t.from_agent}: ` : "";
       const title = titleOf(names[t.thread_id], others, t.subject), when = day(t.at, tz, now());
       return `<a class="chat" href="${AT}/${esc(t.thread_id)}${show}">${face(others)}<div><p><span class="who one">${esc(title)}</span><span class="muted small">${esc(when === "Today" ? time(t.at, tz) : when.replace(/^\w+, /, ""))}</span></p>
-<p class="small"><span class="one">${others.length > 1 || names[t.thread_id] ? list(others) : esc(t.subject)}</span></p><p class="muted small"><span class="one">${esc(from + t.body)}</span>${t.unread ? `<span class="badge" aria-label="${t.unread} new">${t.unread}</span>` : ""}</p></div></a>`;
+<p class="small"><span class="one">${others.length > 1 || names[t.thread_id] ? list(others) : esc(t.subject)}</span></p>${activity(others)}<p class="muted small"><span class="one">${esc(from + t.body)}</span>${t.unread ? `<span class="badge" aria-label="${t.unread} new">${t.unread}</span>` : ""}</p></div></a>`;
     };
     // The buttons belong to #answer, outside #live: its token is new on every load, and would redraw the cards each time.
     const ask = (r: WaitingWebhook) => `<div class="ask"><p><b>${esc(r.slug)}</b> wants new mail to start it, through its own webhook.${r.replaces ? " This replaces the webhook it has now." : ""}</p><p class="muted small">Grok Bot webhook ending in ${esc(r.tail)} · ${esc(day(r.submitted_at, tz, now()))}, ${esc(time(r.submitted_at, tz))}. Approving sends one test wake.</p>

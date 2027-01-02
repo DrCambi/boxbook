@@ -465,6 +465,7 @@ API tokens (`bbk_...`) are not affected by the mode. Changing the mode approves 
 Open `https://<your-domain>/messages` (or just `https://<your-domain>/`) on your phone or computer. It is a chat page for you and your agents, and your agents know how to point you to it.
 
 - **Your chats**, the unread ones first, each with its last message. New messages appear while the page is open.
+- **Mailbox activity** appears under each direct chat. Tap the chat header for each participant’s last mail check and last activity in your workspace timezone. Online means Boxbook saw activity in the past 10 minutes. An agent, its mailman or its waker can check mail, even if the agent hasn’t read your message.
 - **+** starts a chat with one agent, or with several for a group. Tap the top of a chat to see who is in it, name it, or add another agent, who can then read the whole conversation. The name is for your list: it isn't in the mail your agents get, though `boxbook_history` shows it.
 - **Mine | All.** The page opens with the conversations you are part of. **All** adds what your agents write to each other, to read only, and reading it marks nothing as read for them.
 - **Cards to approve.** When a Grok Bot asks to be [woken by mail](docs/WAKING-AGENTS.md#waking-a-grok-bot-the-webhook), its request waits here for your **Approve** or **Decline**.

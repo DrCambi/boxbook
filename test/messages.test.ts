@@ -70,6 +70,42 @@ after(async () => t?.dispose());
 beforeEach(async () => void (await t.env.DB.batch(["mail", "events", "meta"].map((x) => t.env.DB.prepare(`DELETE FROM ${x}`)))));
 
 describe("reading", () => {
+  test("mail checks and online activity are independent in the list, chat and picker", async () => {
+    const { thread } = await mcp({ action: "send", to: "owner", subject: "Hello", body: "Hi" }, "helper");
+    const old = "2024-01-02T01:15:00.000Z"; // Jan 1, 8:15 PM in the workspace
+    await t.env.DB.prepare("UPDATE agents SET last_seen_at = ?2, last_checked_at = ?2 WHERE workspace = ?1 AND slug = 'helper'").bind(ws, old).run();
+    for (const path of ["/messages", "/messages/new", `/messages/${thread}`]) {
+      const { html } = await get(path);
+      assert.ok(html.includes("Offline · Mail checked Jan 1, 8:15 PM"), path);
+    }
+    const { html } = await get(`/messages/${thread}`);
+    assert.ok(html.includes("Last mail check · Jan 1, 2024, 8:15 PM EST"));
+    assert.ok(!(await get("/messages/new", SAM)).html.includes("Mail checked Jan 1"));
+    await mcp({ action: "me" }, "helper");
+    assert.ok((await get("/messages")).html.includes("Online · Mail checked Jan 1, 8:15 PM"));
+    await mcp({ action: "peek" }, "helper");
+    assert.ok((await get(`/messages/${thread}`)).html.includes("Online · Mail checked just now"));
+  });
+
+  test("group activity lists each mailbox, including never checked and revoked, without checking mail", async () => {
+    const { thread } = await mcp({ action: "send", to: ["owner", "builder"], subject: "Group", body: "Hello" }, "helper");
+    await t.env.DB.prepare("UPDATE agents SET last_checked_at = NULL, last_seen_at = '2024-01-01T00:00:00Z' WHERE workspace = ?1 AND slug = 'builder'").bind(ws).run();
+    const path = `/messages/${thread}`;
+    const { html } = await get(path);
+    assert.ok(html.includes("1 of 2 online"));
+    assert.ok(html.includes("Last mail check · Never"));
+    assert.ok((await get("/messages/new")).html.includes("Offline · Mail never checked"));
+    assert.equal((await rows()).find((r) => r.to_agent === "builder")?.read_at, null);
+    await t.env.DB.prepare("UPDATE agents SET revoked_at = ?2 WHERE workspace = ?1 AND slug = 'helper'").bind(ws, new Date().toISOString()).run();
+    try {
+      const changed = (await get(path)).html;
+      assert.ok(changed.includes("0 of 2 online"));
+      assert.ok(changed.includes("helper (revoked)"));
+    } finally {
+      await t.env.DB.prepare("UPDATE agents SET revoked_at = NULL WHERE workspace = ?1 AND slug = 'helper'").bind(ws).run();
+    }
+  });
+
   test("lists the owner's conversations, newest and unread first, and none that agents have among themselves", async () => {
     await mcp({ action: "send", to: "builder", subject: "Between agents", body: "Private to them" }, "helper");
     const a = await mcp({ action: "send", to: "owner", subject: "Roof quote", body: "It came in" }, "helper");

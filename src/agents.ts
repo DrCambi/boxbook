@@ -58,14 +58,17 @@ export const roleLabel = (a: Pick<AgentRow, "role" | "role_confirmed_at">) => (a
 /** An agent counts as offline when nothing has called Boxbook with its key (its own session, or a mailman or waker checking its mail) for this long. */
 export const OFFLINE_AFTER_MS = 10 * 60_000;
 
+export function isOnline(a: Pick<AgentRow, "last_seen_at" | "created_at">, now: Date): boolean {
+  return now.getTime() - Date.parse(a.last_seen_at ?? a.created_at) <= OFFLINE_AFTER_MS;
+}
+
 /**
  * What an agent is up to, as shown: offline when it hasn't been seen lately, busy while it has a message
  * marked working, else its own choice (available, or questions: it answers but takes no work). A label
  * only: nothing routes or holds mail by it.
  */
 export function availabilityOf(a: Pick<AgentRow, "slug" | "availability" | "last_seen_at" | "created_at">, working: ReadonlySet<string>, now: Date): Availability {
-  const seen = Date.parse(a.last_seen_at ?? a.created_at);
-  if (!(now.getTime() - seen <= OFFLINE_AFTER_MS)) return "offline";
+  if (!isOnline(a, now)) return "offline";
   if (working.has(a.slug)) return "busy";
   return a.availability === "questions" ? "questions" : "available";
 }
